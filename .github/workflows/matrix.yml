@@ -1,0 +1,172 @@
+name: OVBox Matrix Build
+
+on:
+  push:
+    branches:
+      - 'master'
+      - 'development'
+  pull_request:
+  release:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04
+          - name: ubuntu-22.04-x64
+            runs_on: ubuntu-22.04
+            shell: bash
+            os: ubuntu
+
+          # Ubuntu 22.04 ARM64
+          - name: ubuntu-22.04-arm64
+            runs_on: ubuntu-22.04-arm
+            shell: bash
+            os: ubuntu
+
+          # Ubuntu 24.04
+          - name: ubuntu-24.04-x64
+            runs_on: ubuntu-24.04
+            shell: bash
+            os: ubuntu
+
+          # Ubuntu 24.04 ARM64
+          - name: ubuntu-24.04-arm64
+            runs_on: ubuntu-24.04-arm
+            shell: bash
+            os: ubuntu
+
+          # Ubuntu 26.04
+          - name: ubuntu-26.04-x64
+            runs_on: ubuntu-26.04
+            shell: bash
+            os: ubuntu
+
+          # Ubuntu 26.04 ARM64
+          - name: ubuntu-26.04-arm64
+            runs_on: ubuntu-26.04-arm
+            shell: bash
+            os: ubuntu
+
+          # Windows
+          - name: windows-x64
+            runs_on: windows-latest
+            shell: msys2 {0}
+            os: windows
+            msystem: UCRT64
+
+          # macOS (latest)
+          - name: macos-latest
+            runs_on: macos-latest
+            shell: bash
+            os: macos
+
+    runs-on: ${{ matrix.runs_on }}
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch tags
+        run: git fetch --unshallow --tags
+
+      - name: Update submodules
+        run: |
+          git submodule init
+          git submodule update --init --recursive
+          if [ -d "libov" ]; then
+            (cd libov && git submodule update --init)
+          fi
+
+      # ---------------------------
+      # Linux: Dependencies
+      # ---------------------------
+      - name: Install dependencies (Ubuntu)
+        if: matrix.os == 'ubuntu'
+        run: |
+          sudo apt update
+          sudo apt install --assume-yes \
+            git liblo-dev nodejs libcurl4-openssl-dev build-essential \
+            libasound2-dev libeigen3-dev libfftw3-dev libfftw3-double3 \
+            libfftw3-single3 libgsl-dev libjack-jackd2-dev libltc-dev \
+            libmatio-dev libsndfile1-dev libsamplerate0-dev nlohmann-json3-dev \
+            libsoundio-dev libxerces-c-dev libgtkmm-3.0-dev libcairomm-1.0-dev \
+            libcunit1-dev libsodium-dev
+
+      # ---------------------------
+      # Windows: MSYS2 Setup
+      # ---------------------------
+      - name: Setup MSYS2
+        if: matrix.os == 'windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: ${{ matrix.msystem }}
+          update: true
+          install: >-
+            git vim zip unzip mingw-w64-ucrt-x86_64-gcc make 
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-eigen3 
+            mingw-w64-ucrt-x86_64-jack2 mingw-w64-ucrt-x86_64-liblo 
+            mingw-w64-ucrt-x86_64-libsndfile mingw-w64-ucrt-x86_64-gtkmm3 
+            mingw-w64-ucrt-x86_64-gsl mingw-w64-ucrt-x86_64-fftw 
+            mingw-w64-ucrt-x86_64-libsamplerate mingw-w64-ucrt-x86_64-xerces-c 
+            mingw-w64-ucrt-x86_64-gtksourceviewmm3 mingw-w64-ucrt-x86_64-dlfcn 
+            mingw-w64-ucrt-x86_64-matio mingw-w64-ucrt-x86_64-adwaita-icon-theme 
+            mingw-w64-ucrt-x86_64-nlohmann-json mingw-w64-ucrt-x86_64-curl-winssl 
+            mingw-w64-ucrt-x86_64-portaudio mingw-w64-ucrt-x86_64-cmake 
+            mingw-w64-ucrt-x86_64-nodejs msys2-runtime-devel 
+            mingw-w64-ucrt-x86_64-nghttp2 mingw-w64-ucrt-x86_64-nghttp3 
+            mingw-w64-ucrt-x86_64-cunit mingw-w64-ucrt-x86_64-libmysofa 
+            mingw-w64-ucrt-x86_64-libsodium
+
+      - name: Fix Windows line endings
+        if: matrix.os == 'windows'
+        run: git config --global core.autocrlf true
+
+      # ---------------------------
+      # Build
+      # ---------------------------
+      - name: Build
+        run: |
+          make -j $(nproc) lib
+          if [ "${{ matrix.os }}" != "windows" ]; then
+            make libtest
+          fi
+          make -j $(nproc)
+
+      # ---------------------------
+      # Packaging
+      # ---------------------------
+      - name: Packaging (Ubuntu)
+        if: matrix.os == 'ubuntu'
+        run: make packaging
+
+      - name: Packaging (Windows)
+        if: matrix.os == 'windows'
+        run: make -C packaging/win
+
+      # ---------------------------
+      # Artifacts
+      # ---------------------------
+      - name: Upload Artifacts (Ubuntu)
+        if: matrix.os == 'ubuntu'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ov-client-${{ matrix.name }}
+          path: packaging/deb/debian/*/*.deb
+
+      - name: Upload Artifacts (Windows)
+        if: matrix.os == 'windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ov-client-${{ matrix.name }}
+          path: packaging/win/*.zip
