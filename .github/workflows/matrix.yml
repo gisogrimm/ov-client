@@ -133,6 +133,9 @@ jobs:
       - name: Fetch tags
         run: git fetch --tags
 
+      - name: submods
+        run: git submodule init && git submodule update --init --recursive && (cd libov && git submodule update --init)
+
       - name: Fix Windows line endings
         if: matrix.os == 'windows'
         run: git config --global core.autocrlf true
