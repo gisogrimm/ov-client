@@ -1,10 +1,12 @@
 #!/bin/sh
 
 #BOOTFS=/boot
-BOOTFS=`mount | grep /boot | sed -e 's/.*\/boot/\/boot/1' -e 's/ .*//1'`
+#BOOTFS=`mount | grep /boot | sed -e 's/.*\/boot/\/boot/1' -e 's/ .*//1'`
+BOOTFS=$(findmnt -nro TARGET /boot/firmware 2>/dev/null) \
+  || BOOTFS=$(findmnt -nro TARGET /boot 2>/dev/null) \
+  || BOOTFS=/boot
 
-
-echo "try to set the system clock to avoid invalid sever times"
+echo "try to set the system clock to avoid invalid server times"
 sudo service ntp stop || true
 sudo ntpdate pool.ntp.org || true
 sudo service ntp start || true
@@ -17,6 +19,11 @@ sudo service ntp start || true
     echo "Starting OVBOX service"
     ovbox_version || true
     echo ""
+
+    echo "-- System info ---"
+    lsb_release -a || true
+    uname -a || true
+    cat /proc/meminfo | grep -e MemTotal || true
 
     # deactivate power saving:
     echo "Switching CPU to performance mode..."
@@ -42,7 +49,7 @@ sudo service ntp start || true
     sudo killall polkitd
 
     ## Kill the usespace gnome virtual filesystem daemon. Warning: this can cause unpredictable behaviour when running a desktop environment on the RPi
-    killall gvfsd
+    sudo killall gvfsd
 
     ## Kill the userspace D-Bus daemon. Warning: this can cause unpredictable behaviour when running a desktop environment on the RPi
     #killall dbus-daemon
@@ -62,7 +69,9 @@ sudo service ntp start || true
     ntpq -p
 
     # list sound card controls
-    for k in {0..20}; do
+    for card in /proc/asound/card[0-9]*; do
+        test -d "$card" || continue
+        k=${card#/proc/asound/card}
         if test -e /proc/asound/card${k}; then
             CARDID=$(cat /proc/asound/card${k}/id)
             echo "----- card ${k}: ${CARDID}"
@@ -72,14 +81,14 @@ sudo service ntp start || true
     echo "----- end"
 
     # activate WiFi if required:
-    if test -e ${BOOTFS}/ovclient-wifi.txt; then
+    if test -e "${BOOTFS}/ovclient-wifi.txt"; then
         # remove DOS line ends:  -e 's/\r//1'
         # the first line contains the SSID:
-        SSID=$(cat ${BOOTFS}/ovclient-wifi.txt|sed -e '1 ! d' -e 's/\r//1')
+        SSID=$(cat "${BOOTFS}/ovclient-wifi.txt"|sed -e '1 ! d' -e 's/\r//1')
         # the second line the WIFI password:
-        PW=$(cat ${BOOTFS}/ovclient-wifi.txt|sed -e '2 ! d' -e 's/\r//1')
+        PW=$(cat "${BOOTFS}/ovclient-wifi.txt"|sed -e '2 ! d' -e 's/\r//1')
         COUNTRYCODE=DE
-        test -e ${BOOTFS}/ovclient-country.txt && COUNTRYCODE=$(cat ${BOOTFS}/ovclient-country.txt)
+        test -e "${BOOTFS}/ovclient-country.txt" && COUNTRYCODE=$(cat "${BOOTFS}/ovclient-country.txt")
         if test -n "${SSID}"; then
             echo "starting NetworkManager"
             sudo service NetworkManager start
@@ -103,7 +112,7 @@ sudo service ntp start || true
 
 ) 2>&1 | (ovbox_sendlog || cat)
 
-if test ! -e ${BOOTFS}/ovclient-noupdate; then
+if test ! -e "${BOOTFS}/ovclient-noupdate"; then
     # if not on overlayfs then update/reinstall:
     if (cat /proc/mounts | grep -e " / ")|grep -q -e overlay; then
         echo "overlay fs, not updating"
@@ -111,14 +120,15 @@ if test ! -e ${BOOTFS}/ovclient-noupdate; then
         # run the installer script:
         ./install 2>&1 | tee -a ${HOME}/install.log
         # test for openMHA install request:
-        if test -e ${BOOTFS}/ov-client-instmha; then
-            rm -f ${BOOTFS}/ov-client-instmha
+        if test -e "${BOOTFS}/ov-client-instmha"; then
+            sudo rm -f "${BOOTFS}/ov-client-instmha"
             sudo apt install --no-install-recommends --assume-yes openmha openmha-examples
         fi
         # activate overlay image in case the installation script failed, and try the best we can:
         sudo raspi-config nonint enable_overlayfs
         # ready, reboot:
         sudo shutdown -r now
+        exit 0
     fi
 fi
 
@@ -128,36 +138,39 @@ while true; do
     sudo su -l ov -c "ovbox_cli"
     # test for modified configuration:
     if test -e ~ov/ov-client.cfg; then
-        sudo mv ~ov/ov-client.cfg ${BOOTFS}/
+        sudo mv ~ov/ov-client.cfg "${BOOTFS}/"
         sync
     fi
     if test -e ~ov/ovboxcfg.json; then
-        sudo mv ~ov/ovboxcfg.json ${BOOTFS}/
+        sudo mv ~ov/ovboxcfg.json "${BOOTFS}/"
         sync
     fi
     # test for firmware update:
     if test -e ~ov/ov-client.firmwareupdate; then
         # firmware update via apt requested: disable overlayfs and restart
         sudo rm -f ~ov/ov-client.firmwareupdate
-	sudo rm -f ${BOOTFS}/ovclient-firmwareupdate-git || true
+	sudo rm -f "${BOOTFS}/ovclient-firmwareupdate-git" || true
         sudo raspi-config nonint disable_overlayfs
         sudo shutdown -r now
+        exit 0
     fi
     # test for firmware update via git:
     if test -e ~ov/ov-client.firmwareupdategit; then
         # firmware update via git requested: disable overlayfs and restart
         sudo rm -f ~ov/ov-client.firmwareupdategit
-        sudo touch ${BOOTFS}/ovclient-firmwareupdate-git
+        sudo touch "${BOOTFS}/ovclient-firmwareupdate-git"
         sudo raspi-config nonint disable_overlayfs
         sudo shutdown -r now
+        exit 0
     fi
     # test for openMHA install request:
     if test -e ~ov/ov-client.installopenmha; then
         # firmware update requested: disable overlayfs and restart
         sudo rm -f ~ov/ov-client.installopenmha
-        sudo touch ${BOOTFS}/ov-client-instmha
+        sudo touch "${BOOTFS}/ov-client-instmha"
         sudo raspi-config nonint disable_overlayfs
         sudo shutdown -r now
+        exit 0
     fi
     # check for development version:
     if test -e ~ov/ov-client.usedevversion; then
@@ -169,16 +182,16 @@ while true; do
     fi
     if test -e ~ov/ov-client.wificfg; then
         echo "switching wifi"
-        sudo mv ~ov/ov-client.wificfg ${BOOTFS}/ovclient-wifi.txt
+        sudo mv ~ov/ov-client.wificfg "${BOOTFS}/ovclient-wifi.txt"
         sync
         # activate WiFi if required:
         # remove DOS line ends:  -e 's/\r//1'
         # the first line contains the SSID:
-        SSID=$(cat ${BOOTFS}/ovclient-wifi.txt|sed -e '1 ! d' -e 's/\r//1')
+        SSID=$(cat "${BOOTFS}/ovclient-wifi.txt"|sed -e '1 ! d' -e 's/\r//1')
         # the second line the WIFI password:
-        PW=$(cat ${BOOTFS}/ovclient-wifi.txt|sed -e '2 ! d' -e 's/\r//1')
+        PW=$(cat "${BOOTFS}/ovclient-wifi.txt"|sed -e '2 ! d' -e 's/\r//1')
         COUNTRYCODE=DE
-        test -e ${BOOTFS}/ovclient-country.txt && COUNTRYCODE=$(cat ${BOOTFS}/ovclient-country.txt)
+        test -e "${BOOTFS}/ovclient-country.txt" && COUNTRYCODE=$(cat "${BOOTFS}/ovclient-country.txt")
         echo "connecting to WiFi ${SSID}"
         if test -n "${SSID}"; then
             echo "starting NetworkManager"
@@ -194,19 +207,21 @@ while true; do
         fi
     fi
     if test -e ~ov/ov-client.hifiberry; then
-        HBERRY=$(cat ~ov/ov-client.hifiberry)
+        #HBERRY=$(cat ~ov/ov-client.hifiberry)
+        HBERRY=$(tr -dc 'a-z0-9-' < ~ov/ov-client.hifiberry)
         sudo rm -f ~ov/ov-client.hifiberry
-        sudo sed -i -e 's/[^#]*hifiberry-/#&/g' ${BOOTFS}/config.txt|| echo "unable to disable hifiberry modules"
+        sudo sed -i -e 's/[^#]*hifiberry-/#&/g' "${BOOTFS}/config.txt"|| echo "unable to disable hifiberry modules"
         if test "${HBERRY}" != "none"; then
-            sudo sed -i -e "/dtoverlay*.hifiberry-${HBERRY}/ d" ${BOOTFS}/config.txt|| echo "unable to add new hifiberry entry"
+            sudo sed -i -e "/dtoverlay=.*hifiberry-${HBERRY}/ d" "${BOOTFS}/config.txt"|| echo "unable to add new hifiberry entry"
             (
                 echo ""
                 echo "dtoverlay=hifiberry-${HBERRY}"
-            ) | sudo tee -a ${BOOTFS}/config.txt
+            ) | sudo tee -a "${BOOTFS}/config.txt"
         fi
-        sudo sed -i -e '/^$/N;/^\n$/D' ${BOOTFS}/config.txt||echo "unable to remove multiple empty lines"
+        sudo sed -i -e '/^$/N;/^\n$/D' "${BOOTFS}/config.txt"||echo "unable to remove multiple empty lines"
         sync
         sudo shutdown -r now
+        exit 0
     fi
     sleep 7
 done
