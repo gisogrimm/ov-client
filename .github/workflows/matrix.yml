@@ -77,17 +77,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Fetch tags
-        run: git fetch --tags
-
-      - name: Update submodules
-        run: |
-          git submodule init
-          git submodule update --init --recursive
-          if [ -d "libov" ]; then
-            (cd libov && git submodule update --init)
-          fi
-
       # ---------------------------
       # Linux: Dependencies
       # ---------------------------
@@ -128,6 +117,9 @@ jobs:
             mingw-w64-ucrt-x86_64-cunit mingw-w64-ucrt-x86_64-libmysofa 
             mingw-w64-ucrt-x86_64-libsodium
 
+      - name: Fetch tags
+        run: git fetch --tags
+
       - name: Fix Windows line endings
         if: matrix.os == 'windows'
         run: git config --global core.autocrlf true
@@ -137,11 +129,20 @@ jobs:
       # ---------------------------
       - name: Build
         run: |
-          make -j $(nproc) lib
+          # Use sysctl for macOS, nproc for Linux, and a fallback for Windows/others
+          if [ "${{ matrix.os }}" = "macos" ]; then
+            JOBS=$(sysctl -n hw.ncpu)
+          elif [ "${{ matrix.os }}" = "ubuntu" ]; then
+            JOBS=$(nproc)
+          else
+            JOBS=2
+          fi
+          echo "Building with $JOBS jobs..."
+          make -j $JOBS lib
           if [ "${{ matrix.os }}" != "windows" ]; then
             make libtest
           fi
-          make -j $(nproc)
+          make -j $JOBS
 
       # ---------------------------
       # Packaging
