@@ -77,8 +77,8 @@ CXXFLAGS += -Ilibov/src
 LDLIBS += -lov -lovclienttascar
 LDFLAGS += -Llibov/build -Llibov/tascar/libtascar/build
 
-LDLIBS += `pkg-config --libs $(EXTERNALS)`
-CXXFLAGS += `pkg-config --cflags $(EXTERNALS)`
+LDLIBS += $(shell pkg-config --libs $(EXTERNALS))
+CXXFLAGS += $(shell pkg-config --cflags $(EXTERNALS))
 LDLIBS += -ldl
 
 
