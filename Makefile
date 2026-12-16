@@ -266,7 +266,7 @@ endif
 gitupdate:
 	git fetch --recurse-submodules ; git submodule update --init --recursive
 
-install: all
+install:
 	$(CMD_INSTALL) -D libov/tascar/libtascar/build/lib*.$(LIB_EXT) -t $(DESTDIR)$(LIBDIR)
 	$(CMD_INSTALL) -D libov/tascar/plugins/build/*.$(LIB_EXT) -t $(DESTDIR)$(LIBDIR)
 	$(CMD_INSTALL) -D build/ovbox -t $(DESTDIR)$(BINDIR)
