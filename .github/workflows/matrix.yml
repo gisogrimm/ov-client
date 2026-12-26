@@ -53,12 +53,11 @@ jobs:
             shell: bash
             os: ubuntu
 
-          # Arch Linux (Docker container on a standard runner)
+          # Arch Linux (build inside a Docker container on a standard runner)
           - name: archlinux-x64
             runs_on: ubuntu-latest
             shell: bash
             os: arch
-            container: archlinux:base-devel
 
           # Windows
           - name: windows-x64
@@ -74,19 +73,11 @@ jobs:
             os: macos
 
     runs-on: ${{ matrix.runs_on }}
-    container: ${{ matrix.container }}
     defaults:
       run:
         shell: ${{ matrix.shell }}
 
     steps:
-      # ---------------------------
-      # Arch: container bootstrap (git must exist before checkout)
-      # ---------------------------
-      - name: Bootstrap container (Arch)
-        if: matrix.os == 'arch'
-        run: pacman -Syu --noconfirm git
-
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -108,18 +99,24 @@ jobs:
             libcunit1-dev libsodium-dev
 
       # ---------------------------
-      # Arch: Dependencies
+      # Arch: Dependencies (baked into a local Docker image;
+      # pacman needs root, but only touches the image, never the repo)
       # ---------------------------
-      - name: Install dependencies (Arch)
+      - name: Prepare Arch build image
         if: matrix.os == 'arch'
         run: |
-          pacman -Syu --noconfirm --needed \
-            git make cmake gcc pkgconf cunit xxd \
-            jack liblo libsndfile fftw gsl libsamplerate alsa-lib \
-            gtkmm3 gtk3 glib2 cairomm glibmm atkmm libsigc++ \
-            hicolor-icon-theme xerces-c libxml++2.6 \
-            libmatio libltc nlohmann-json boost libsodium \
-            curl nodejs eigen realtime-privileges
+          mkdir -p /tmp/ov-arch-build
+          cat > /tmp/ov-arch-build/Dockerfile <<'EOF'
+          FROM archlinux:base-devel
+          RUN pacman -Syu --noconfirm --needed \
+              git make cmake gcc pkgconf cunit xxd \
+              jack liblo libsndfile fftw gsl libsamplerate alsa-lib \
+              gtkmm3 gtk3 glib2 cairomm glibmm atkmm libsigc++ \
+              hicolor-icon-theme xerces-c libxml++2.6 \
+              libmatio libltc nlohmann-json boost libsodium \
+              curl nodejs eigen realtime-privileges
+          EOF
+          docker build --tag ov-client-arch-build /tmp/ov-arch-build
 
       # ---------------------------
       # macOS: Dependencies
@@ -173,6 +170,7 @@ jobs:
       # Build
       # ---------------------------
       - name: Build
+        if: matrix.os != 'arch'
         run: |
           # Use sysctl for macOS, nproc for Linux, and a fallback for Windows/others
           if [ "${{ matrix.os }}" = "macos" ]; then
@@ -188,6 +186,25 @@ jobs:
             make libtest
           fi
           make -j $JOBS
+
+      # ---------------------------
+      # Arch: build inside the container as a non-root user
+      # (uid/gid match the runner user, so git ownership checks pass)
+      # ---------------------------
+      - name: Build (Arch)
+        if: matrix.os == 'arch'
+        run: |
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --volume "$GITHUB_WORKSPACE:/src" \
+            --workdir /src \
+            ov-client-arch-build \
+            bash -ec '
+              make -j"$(nproc)" lib
+              make libtest
+              make -j"$(nproc)"
+            '
 
       # ---------------------------
       # Packaging
