@@ -53,6 +53,13 @@ jobs:
             shell: bash
             os: ubuntu
 
+          # Arch Linux (Docker container on a standard runner)
+          - name: archlinux-x64
+            runs_on: ubuntu-latest
+            shell: bash
+            os: arch
+            container: archlinux:base-devel
+
           # Windows
           - name: windows-x64
             runs_on: windows-latest
@@ -67,11 +74,19 @@ jobs:
             os: macos
 
     runs-on: ${{ matrix.runs_on }}
+    container: ${{ matrix.container }}
     defaults:
       run:
         shell: ${{ matrix.shell }}
 
     steps:
+      # ---------------------------
+      # Arch: container bootstrap (git must exist before checkout)
+      # ---------------------------
+      - name: Bootstrap container (Arch)
+        if: matrix.os == 'arch'
+        run: pacman -Syu --noconfirm git
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -91,6 +106,20 @@ jobs:
             libmatio-dev libsndfile1-dev libsamplerate0-dev nlohmann-json3-dev \
             libsoundio-dev libxerces-c-dev libgtkmm-3.0-dev libcairomm-1.0-dev \
             libcunit1-dev libsodium-dev
+
+      # ---------------------------
+      # Arch: Dependencies
+      # ---------------------------
+      - name: Install dependencies (Arch)
+        if: matrix.os == 'arch'
+        run: |
+          pacman -Syu --noconfirm --needed \
+            git make cmake gcc pkgconf cunit xxd \
+            jack liblo libsndfile fftw gsl libsamplerate alsa-lib \
+            gtkmm3 gtk3 glib2 cairomm glibmm atkmm libsigc++ \
+            hicolor-icon-theme xerces-c libxml++2.6 \
+            libmatio libltc nlohmann-json boost libsodium \
+            curl nodejs eigen realtime-privileges
 
       # ---------------------------
       # macOS: Dependencies
@@ -148,7 +177,7 @@ jobs:
           # Use sysctl for macOS, nproc for Linux, and a fallback for Windows/others
           if [ "${{ matrix.os }}" = "macos" ]; then
             JOBS=$(sysctl -n hw.ncpu)
-          elif [ "${{ matrix.os }}" = "ubuntu" ]; then
+          elif [ "$(uname -s)" = "Linux" ]; then
             JOBS=$(nproc)
           else
             JOBS=2
