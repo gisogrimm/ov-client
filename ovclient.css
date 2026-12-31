@@ -1,37 +1,74 @@
-body {
-    color: #fff;
-    background-color: #282828;
-    font-family: Helvetica,Arial,sans-serif;
-    font-size: 18px;
-    margin: 0; 
-    margin-left: auto;
-    margin-right: auto;
-    padding: 0;
-    width: 100%;
-    background-position:center top;
-    background-repeat: no-repeat;
+/* OVBOX web mixer stylesheet.
+   Plain CSS (no build step): standard properties with -webkit- fallbacks
+   where still needed, rgba() instead of 8-digit hex colors, and a
+   (pointer: coarse) block with touch/mobile enhancements. */
+
+/* ---------- theme colors ---------- */
+:root {
+    --bg: #282828;
+    --fg: #fff;
+    --accent: #729673;          /* fader thumbs, checkbox accent */
+    --rec-indicator: #b00000;
+    --rec-recording: #fb0000;
+    --rec-armed: #8b0000;
+    --strip-bus: rgba(160, 160, 255, 0.25);
+    --strip-ego: rgba(255, 160, 160, 0.25);
+    --strip-other: rgba(255, 255, 255, 0.25);
 }
+
+/* ---------- base ---------- */
+html {
+    -webkit-text-size-adjust: 100%; /* no font inflation on mobile */
+    text-size-adjust: 100%;
+}
+* {
+    -webkit-tap-highlight-color: rgba(0, 0, 0, 0);
+}
+body {
+    color: var(--fg);
+    background-color: var(--bg);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+        "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 18px;
+    margin: 0;
+    padding: 0;
+    touch-action: manipulation;   /* no double-tap zoom on a control surface */
+}
+input, select, textarea {
+    font: inherit;                /* form controls use the page font */
+}
+a {
+    color: #fff;
+}
+h1 {
+    font-weight: normal;
+    font-size: 100%;
+}
+
+/* ---------- mixer strips ---------- */
 .mixerstrip {
+    display: flex;                /* robust two-column layout, no inline-block gaps */
+    gap: 6px;
     width: calc(100% - 12px);
-    background-color: #a0a0ff40;
+    background-color: var(--strip-bus);
     margin-top: 5px;
     margin-bottom: 5px;
     padding: 6px;
     border-radius: 5px;
 }
-.mixercolbuttons{
+.mixercolbuttons {
+    flex: 0 0 40px;
     width: 40px;
-    display: inline-block;
 }
-.mixercolfader{
-    width: calc(100% - 40px);
-    display: inline-block;
+.mixercolfader {
+    flex: 1 1 auto;
+    min-width: 0;
 }
 .mixerego {
-    background-color: #ffa0a040;
+    background-color: var(--strip-ego);
 }
 .mixerother {
-    background-color: #ffffff40;
+    background-color: var(--strip-other);
 }
 .mixerrow {
     display: block;
@@ -39,17 +76,24 @@ body {
     padding-bottom: 6px;
     overflow: visible;
 }
-.togglebutton{
+.togglebutton {
     position: relative;
     display: inline-block;
     width: 30px;
     height: 30px;
-    line-height:31px;
+    line-height: 31px;
     border-radius: 5px;
     cursor: pointer;
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
 }
 .togglebutton input[type="checkbox"] {
-    display: none;
+    /* invisible but focusable (display:none removes keyboard access): */
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
 }
 .mutebutton {
     position: absolute;
@@ -60,14 +104,20 @@ body {
     border-radius: 5px;
     background-color: #885;
     transition: background-color 0.2s ease-in-out;
-    color:#000;
+    color: #000;
     text-align: center;
 }
 .togglebutton input:checked + .mutebutton {
     background-color: #ff0;
 }
+.togglebutton input:focus-visible + .mutebutton {
+    outline: 2px solid #ffef9f;
+    outline-offset: 1px;
+}
 .gaintxtfader {
-    -webkit-appearance: none;
+    -webkit-appearance: none;     /* hide number spinners (webkit) */
+    -moz-appearance: textfield;   /* ...and in Firefox */
+    appearance: textfield;
     width: 9%;
     height: 20px;
     border-radius: 0px;
@@ -76,58 +126,68 @@ body {
 }
 .fader {
     -webkit-appearance: none;
+    appearance: none;
     width: calc(88% - 5px);
     height: 20px;
     margin-bottom: 0px;
-    border-radius: 5px;  
+    border-radius: 5px;
     background: #d3d3d3;
     outline: none;
     opacity: 0.7;
-    -webkit-transition: .2s;
     transition: opacity .2s;
+    touch-action: none;           /* dragging a fader must not scroll the page */
+    -webkit-user-select: none;
+    user-select: none;
 }
 .fader::-webkit-slider-thumb {
     -webkit-appearance: none;
     appearance: none;
     width: 40px;
     height: 25px;
-    border-radius: 10px; 
-    background: #729673;
+    border-radius: 10px;
+    background: var(--accent);
     cursor: pointer;
 }
 .fader::-moz-range-thumb {
     width: 40px;
     height: 25px;
     border-radius: 10px;
-    background: #729673;
+    background: var(--accent);
     cursor: pointer;
 }
 button {
-    width: 300px;
-    height: 90px;
+    font: inherit;
+    min-width: 96px;
+    min-height: 44px;             /* comfortable touch target */
     background-color: #808077;
     color: #000000;
-    border-radius:11px;
-    padding:17px 24px;
-    margin:0px 140px 70px 0px;
-    font-size: 100%;
+    border: 1px solid #5f5f58;
+    border-radius: 11px;
+    padding: 10px 18px;
+    margin: 4px 8px 4px 0;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
 }
 .level {
     width: 88%;
     height: 15px;
-    border-radius: 0px;  
+    border-radius: 0px;
     background: #14260c;
 }
+
+/* ---------- tuner ---------- */
 .tunerscale {
     width: 50%;
     height: 40px;
-    border-radius: 0px;  
+    border-radius: 0px;
     background: #282828;
     outline: none;
     opacity: 0.7;
     display: block;
 }
-.tuner_textcontainer{
+.tuner_textcontainer {
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -155,29 +215,31 @@ button {
 .tunercanvas {
     width: 100%;
     height: 20vh;
+    height: 20dvh;                /* stable on mobile browsers with toolbars */
+    display: block;
 }
 .tuner_tuningdisplay {
     font-size: 160%;
     color: #aaa;
     text-align: center;
 }
-.tuner_df_freq{
+.tuner_df_freq {
     width: 100%;
     display: flex;
     flex-direction: row;
     justify-content: space-between;
 }
 
+/* ---------- recorder ---------- */
 .checkbox {
     width: 30px;
 }
-
 .jackrec {
     background-color: #a0a0a0;
     margin-top: 30px;
     padding: 10px;
     display: block;
-    width: calc(100%-20px);
+    width: auto;                  /* fills the frame (old value was invalid css) */
     border-radius: 15px;
 }
 .jackrecctl {
@@ -196,6 +258,7 @@ button {
     color: #000000;
     margin: 10px;
     padding: 10px;
+    word-break: break-all;        /* long recording names must wrap */
 }
 .portlist {
     border: 1px solid #666;
@@ -203,6 +266,7 @@ button {
     color: #000000;
     margin: 10px;
     padding: 10px;
+    word-break: break-all;
 }
 .listhead {
     color: #000;
@@ -220,19 +284,37 @@ button {
     font-size: 36px;
     text-align: center;
     width: 180px;
+    max-width: 100%;
 }
 .recindicator {
     display: none;
     width: 36px;
     height: 36px;
     margin: 0px;
-    background-color: #b00000;
+    background-color: var(--rec-indicator);
     border-radius: 18px;
 }
+.recportselector {
+    border: 2px solid #000;
+    border-radius: 15px;
+    display: inline-block;
+    padding: 8px;
+    background-color: rgba(255, 255, 255, 0.25);
+    margin: 2px;
+    color: #000;                  /* was inherited white on a light panel */
+}
+.stopbutton {
+    padding: 10px;
+}
+.recbutton {
+    padding: 10px;
+}
+
+/* ---------- plugin parameters ---------- */
 .parblock {
     display: block;
     border: 1px solid #333;
-    background-color: #66668850;
+    background-color: rgba(102, 104, 136, 0.31);
     border-radius: 15px;
     margin: 0px;
     margin-top: 5px;
@@ -255,6 +337,8 @@ button {
     display: inline-block;
 }
 .parstripdisp {
+    -moz-appearance: textfield;
+    appearance: textfield;
     width: 7%;
     font-size: 80%;
     float: right;
@@ -270,35 +354,47 @@ button {
     padding: 2px;
     border: 1px solid #888;
 }
+
+/* ---------- object mixer ---------- */
 .objmix {
-    width: min(90vw,90vh);
+    width: 90vw;                  /* fallback for browsers without min() */
+    width: min(90vw, 90vh);
     padding: 0px;
     margin: 0px;
     border: 1px solid #666;
     border-radius: 15px;
-    background-color: #77777740;
+    background-color: rgba(119, 119, 119, 0.25);
+    overflow: hidden;             /* fallback for overflow: clip */
     overflow: clip;
     touch-action: none;
+    -webkit-touch-callout: none;  /* no iOS long-press callout while dragging */
+    -webkit-user-select: none;
+    user-select: none;
 }
 .objmixer {
     width: 100%;
+    display: block;
     touch-action: none;
 }
 .objmixctl {
     margin: 15px;
 }
-a {
-    color: #fff;
-}
+
+/* ---------- tabs / navigation ---------- */
 .tabhide {
     display: none;
 }
 .tabshow {
     display: block;
 }
+.nav {
+    display: flex;                /* tabs share the row on every screen width */
+    flex-wrap: wrap;
+}
 .navbutton {
     font-size: 100%;
-    min-width:15vw;
+    flex: 1 1 auto;
+    min-width: 15vw;
     height: 40px;
     margin: 0;
     padding: 0;
@@ -307,6 +403,8 @@ a {
     border-top-left-radius: 10px;
     border-top-right-radius: 10px;
     border: 1px solid #999;
+    cursor: pointer;
+    touch-action: manipulation;
 }
 .tabact {
     background-color: #ffffff;
@@ -315,10 +413,8 @@ a {
     padding: 5px;
     border: 1px solid #999;
 }
-h1 {
-    font-weight: normal;
-    font-size: 100%;
-}
+
+/* ---------- fader scale ticks ---------- */
 .fadertick {
     padding: 0;
     position: absolute;
@@ -339,54 +435,84 @@ h1 {
     position: relative;
     left: 20px;
 }
-.recportselector {
-    border: 2px solid #000;
-    border-radius: 15px;
-    display: inline-block;
-    padding: 8px;
-    background-color: #ffffff40;
-    margin: 2px;
-}
-.stopbutton {
+
+/* ---------- checkboxes ---------- */
+input[type=checkbox] {
+    /* enlarged checkbox (obsolete -ms/-moz/-o prefixes dropped): */
+    -webkit-transform: scale(1.8);
+    transform: scale(1.8);
     padding: 10px;
-}
-.recbutton {
-    padding: 10px;
+    accent-color: var(--accent);  /* native checkbox color, where supported */
 }
 
-input[type=checkbox]
-{
-  /* Double-sized Checkboxes */
-  -ms-transform: scale(1.8); /* IE */
-  -moz-transform: scale(1.8); /* FF */
-  -webkit-transform: scale(1.8); /* Safari and Chrome */
-  -o-transform: scale(1.8); /* Opera */
-  transform: scale(1.8);
-  padding: 10px;
-}
-
+/* ---------- record port indicators ---------- */
 .portind {
     display: inline-block;
     width: 1em;
     height: 1em;
     border-radius: 50%;
 }
-
 .portind-norec {
     background-color: #808080;
 }
-
 .portind-recording {
-    background-color: #fb0000;
+    background-color: var(--rec-recording);
 }
-
 .portind-recenable {
-    background-color: #8B0000;
+    background-color: var(--rec-armed);
     animation: portind-blink-animation 1s infinite;
 }
-
 @keyframes portind-blink-animation {
     0% { opacity: 1; }
     50% { opacity: 0.3; }
     100% { opacity: 1; }
+}
+
+/* ---------- keyboard focus ---------- */
+:focus-visible {
+    outline: 2px solid #ffef9f;
+    outline-offset: 1px;
+}
+
+/* ---------- reduced motion ---------- */
+@media (prefers-reduced-motion: reduce) {
+    .portind-recenable {
+        animation: none;
+    }
+}
+
+/* ---------- touch / mobile ---------- */
+@media (pointer: coarse) {
+    /* larger hit targets: */
+    .togglebutton {
+        width: 40px;
+        height: 40px;
+        line-height: 40px;
+    }
+    .mixercolbuttons {
+        flex-basis: 44px;
+        width: 44px;
+    }
+    .navbutton,
+    button {
+        min-height: 44px;
+    }
+    /* a 16px input font prevents iOS Safari from zooming on focus; the small
+       numeric fields get usable widths instead of the desktop float layout: */
+    .gaintxtfader {
+        float: none;
+        width: 100%;
+        height: 28px;
+        font-size: 16px;
+    }
+    .parstriplabel {
+        width: 24%;
+    }
+    .parstripctl {
+        width: 52%;
+    }
+    .parstripdisp {
+        width: 18%;
+        font-size: 16px;
+    }
 }
