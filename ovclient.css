@@ -66,23 +66,6 @@ body {
 .togglebutton input:checked + .mutebutton {
     background-color: #ff0;
 }
-.recordtoggle {
-    position: absolute;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    border-radius: 5px;
-    background-color: #855;
-    transition: background-color 0.2s ease-in-out;
-    color:#000;
-    text-align: center;
-}
-.togglebutton input:checked + .recordtoggle {
-    background-color: #bf1818;
-    color:#fff;
-}
-
 .gaintxtfader {
     -webkit-appearance: none;
     width: 9%;
@@ -102,12 +85,6 @@ body {
     opacity: 0.7;
     -webkit-transition: .2s;
     transition: opacity .2s;
-}
-.mutebuttondiv {
-    float: right;
-}
-.mutebuttonlabel {
-    font-size: 70%;
 }
 .fader::-webkit-slider-thumb {
     -webkit-appearance: none;
@@ -140,8 +117,6 @@ button {
     height: 15px;
     border-radius: 0px;  
     background: #14260c;
-    #outline: none;
-    #opacity: 0.7;
 }
 .tunerscale {
     width: 50%;
@@ -197,14 +172,6 @@ button {
     width: 30px;
 }
 
-.hiddencheckbox {
-    width: 0px;
-}
-
-.netctl {
-    background-color: #383838;
-    padding: 20px;
-}
 .jackrec {
     background-color: #a0a0a0;
     margin-top: 30px;
@@ -328,8 +295,6 @@ a {
 }
 .tabshow {
     display: block;
-}
-.nav {
 }
 .navbutton {
     font-size: 100%;

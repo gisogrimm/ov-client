@@ -38,30 +38,67 @@ var deviceid = ''; // Unique identifier for this device
   // Override with command line argument if provided (arg 3)
   if ( process.argv.length > 3 ) devname = process.argv[ 3 ];
   // Override with 'devicename' file if it exists in the local directory
+  // (utf8 encoding is required: a Buffer has no .split() method)
   try {
-    devname = fs.readFileSync( 'devicename' );
+    devname = fs.readFileSync( 'devicename', 'utf8' );
   } catch ( ee ) {}
-  var devnames = devname.split( ' ' );
+  var devnames = devname.trim().split( ' ' );
   deviceid = devnames[ 0 ];
 }
+/**
+ * Checks if filepath is located inside basedir (path traversal guard).
+ *
+ * @param {string} basedir - Allowed base directory (resolved)
+ * @param {string} filepath - Resolved path to check
+ * @returns {boolean} True if filepath is inside basedir
+ */
+function insideDir( basedir, filepath ) {
+  var rel = path.relative( basedir, filepath );
+  return ( rel.length > 0 ) && ( rel.split( path.sep )[ 0 ] != '..' );
+}
+
+/**
+ * Serves a recorded audio file. The path is verified by insideDir() before.
+ *
+ * @param {Object} res - HTTP response object
+ * @param {string} fname - Resolved path of the file to serve
+ */
+function serveRecFile( res, fname ) {
+  try {
+    var data = fs.readFileSync( fname );
+    res.writeHead( 200 );
+    res.end( data );
+  } catch ( ex ) {
+    res.writeHead( 404 );
+    res.end( 'file not found' );
+  }
+}
+
 // --- HTTP Server Setup ---
 httpserver = http.createServer( function( req, res ) {
-  // Check if the request is for a recorded audio file download
-  if ( req.url.startsWith( '/rec' ) & ( req.url.endsWith( '.wav' ) || req
-      .url.endsWith( '.aif' ) || req.url.endsWith( '.mat' ) || req.url
-      .endsWith( '.flac' ) || req.url.endsWith( '.caf' ) ) ) {
+  // Check if the request is for a recorded audio file download.
+  // Decode the URL and strip any query string before using it as a file
+  // name; the resolved path is verified to stay inside the local directory
+  // or the user home directory below (path traversal guard):
+  var recurl = req.url.split( '?' )[ 0 ];
+  try {
+    recurl = decodeURIComponent( recurl );
+  } catch ( ee ) {}
+  if ( recurl.startsWith( '/rec' ) && ( recurl.endsWith( '.wav' ) ||
+      recurl.endsWith( '.aif' ) || recurl.endsWith( '.mat' ) ||
+      recurl.endsWith( '.flac' ) || recurl.endsWith( '.caf' ) ) ) {
+    var recfile_cwd = path.resolve( '.', '.' + recurl );
+    var recfile_home = path.resolve( homedir, '.' + recurl );
     // Attempt to serve file from local directory
-    if ( fs.existsSync( '.' + req.url ) ) {
-      var data = fs.readFileSync( '.' + req.url );
-      res.writeHead( 200 );
-      res.end( data );
+    if ( insideDir( path.resolve( '.' ), recfile_cwd ) &&
+        fs.existsSync( recfile_cwd ) ) {
+      serveRecFile( res, recfile_cwd );
       return;
     }
     // Attempt to serve file from user home directory
-    if ( fs.existsSync( homedir + req.url ) ) {
-      var data = fs.readFileSync( homedir + req.url );
-      res.writeHead( 200 );
-      res.end( data );
+    if ( insideDir( path.resolve( homedir ), recfile_home ) &&
+        fs.existsSync( recfile_home ) ) {
+      serveRecFile( res, recfile_home );
       return;
     }
   }
@@ -88,10 +125,8 @@ httpserver = http.createServer( function( req, res ) {
   }
   if ( process.argv.length > 3 ) devname = process.argv[ 3 ];
   try {
-    devname = fs.readFileSync( 'devicename' );
+    devname = fs.readFileSync( 'devicename', 'utf8' );
   } catch ( ee ) {}
-  var devnames = devname.split( ' ' );
-  //deviceid = devnames[0];
   // Construct and send the HTML response
   res.writeHead( 200, {
     'Content-Type': 'text/html'
@@ -122,41 +157,266 @@ var oscServer, oscClient;
 oscServer = new osc.Server( 9000, '0.0.0.0' );
 // Send OSC messages to the audio backend (assumed to be on localhost:9871)
 oscClient = new osc.Client( 'localhost', 9871 );
+
 /**
- * Helper function to find overlapping strings.
- * Used to determine common prefixes in OSC paths.
- * 
- * @param {string} a - First string
- * @param {string} b - Second string
- * @returns {string} The overlapping substring
+ * Handles one OSC message from the audio backend for one web client.
+ * Called by the global OSC listener below for every configured client.
+ *
+ * @param {Object} socket - Socket.IO socket of the web client
+ * @param {Array} msg - OSC message: address plus arguments
  */
-function findOverlap( a, b ) {
-  if ( b.length === 0 ) {
-    return "";
+function handleOscMessage( socket, msg ) {
+  // --- Instrument Tuner Messages ---
+  if ( msg[ 0 ] == '/tuner' ) {
+    // Update tuner GUI (frequency, note, octave, delta, confidence)
+    socket.emit( 'tuner', msg[ 1 ], msg[ 2 ], msg[ 3 ], msg[
+      4 ], msg[ 5 ] );
   }
-  if ( a.endsWith( b ) ) {
-    return b;
+  if ( msg[ 0 ] == '/tuner/strobe' ) {
+    // Handle strobe tuner visualization data
+    if ( strobebuffer.length != msg.length - 1 )
+      strobebuffer = Array( msg.length - 1 );
+    for ( let k = 0; k < Math.min( strobebuffer.length, msg
+        .length - 1 ); k++ ) strobebuffer[ k ] = msg[ k + 1 ];
+    socket.emit( 'tuner_strobe', strobebuffer );
   }
-  if ( a.indexOf( b ) >= 0 ) {
-    return b;
+  if ( msg[ 0 ] == '/micangle' ) {
+    // Update microphone angle display
+    socket.emit( 'micangle', msg[ 2 ] );
   }
-  return findOverlap( a, b.substring( 0, b.length - 1 ) );
+  if ( msg[ 0 ] == '/tuner_getvar' ) {
+    // Update tuner variable GUI
+    socket.emit( 'tuner_getvar', msg[ 1 ], msg[ 2 ] );
+  }
+  // --- OSC Gain Control and Level Meter ---
+  if ( msg[ 0 ] == '/touchosc/scene' ) {
+    socket.emit( 'scene', 'scene' );
+  }
+  if ( msg[ 0 ].startsWith( '/touchosc/label' ) && ( !msg[ 0 ]
+      .endsWith( '/color' ) ) && ( msg[ 1 ].length > 1 ) ) {
+    // Create a new fader based on label data
+    socket.emit( 'newfader', msg[ 0 ].substr( 15 ), msg[
+    1 ] );
+  }
+  if ( msg[ 0 ].startsWith( '/touchosc/mute' ) && ( !msg[ 0 ]
+      .endsWith( '/color' ) ) ) {
+    // Update mute status
+    socket.emit( 'updatemute', msg[ 0 ], msg[ 1 ] );
+  }
+  if ( msg[ 0 ].startsWith( '/touchosc/fader' ) && ( !msg[ 0 ]
+      .endsWith( '/color' ) ) ) {
+    // Handle fader movement updates
+    Object.entries( vertexgain ).forEach( ( [ vertexid,
+      vgain
+    ] ) => {
+      oscClient.send( vgain.path + '/get',
+        'osc.udp://localhost:9000/', '/soundgain' );
+    } );
+    if ( msg[ 1 ] != -Infinity ) socket.emit( 'updatefader',
+      msg[ 0 ], msg[ 1 ] );
+    else socket.emit( 'updatefader', msg[ 0 ], -80 );
+    Object.entries( vertexgain ).forEach( ( [ vertexid,
+      vgain
+    ] ) => {
+      socket.emit( 'vertexgain', vertexid, vgain.gain );
+    } );
+  }
+  if ( msg[ 0 ].startsWith( '/touchosc/level' ) ) {
+    // Update level meter
+    socket.emit( 'updatefader', msg[ 0 ], msg[ 1 ] );
+  }
+  // --- Vertex Positioning (Panner) ---
+  if ( msg[ 0 ] == '/vertexpos' ) {
+    // Parse vertex position data
+    var vpvars = msg[ 1 ].split( '/' );
+    var vpname = vpvars[ 2 ] + '.' + vpvars[ 3 ];
+    if ( vpvars[ 2 ] == 'ego' ) vpname = vpvars[ 3 ];
+    vpvars[ 2 ] = vpvars[ 2 ] + '.' + vpvars[ 3 ];
+    vpvars.splice( 3 );
+    const vertexid = vpvars.join( "/" );
+    socket.emit( 'vertexpos', vertexid, vpname, msg[ 2 ], msg[
+      3 ], msg[ 4 ], msg[ 1 ] );
+    // Request gain update for this vertex
+    var gainpath = msg[ 1 ].substring( 0, msg[ 1 ].length -
+      10 ) + '/gain/get';
+    oscClient.send( gainpath, 'osc.udp://localhost:9000/',
+      '/soundgain' );
+  }
+  if ( msg[ 0 ] == '/tascarpos' ) {
+    // Parse TASCAR position/rotation data
+    var vpvars = msg[ 1 ].split( '/' );
+    var vpname = vpvars[ 2 ];
+    if ( vpvars.length > 3 ) vpname = vpvars[ 2 ] + '.' +
+      vpvars[ 3 ];
+    if ( vpvars[ 2 ] == 'ego' ) vpname = vpvars[ 3 ];
+    vpvars.splice( 4 );
+    const vertexid = vpvars.join( "/" );
+    if ( ( vpvars[ 2 ] != 'reverb' ) && ( vpvars[ 2 ] !=
+        'room' ) ) {
+      // Forward position/rotation data to client (excluding reverb/room)
+      socket.emit( 'vertexposrot', vertexid, vpname, msg[ 2 ],
+        msg[ 3 ], msg[ 4 ], msg[ 5 ] * Math.PI / 180, msg[
+          6 ] * Math.PI / 180, msg[ 7 ] * Math.PI / 180,
+        msg[ 1 ] );
+    }
+  }
+  if ( msg[ 0 ] == '/soundgain' ) {
+    // Store gain values in the global vertexgain object
+    var vpvars = msg[ 1 ].split( '/' );
+    var vpname = vpvars[ 2 ] + '.' + vpvars[ 3 ];
+    if ( vpvars[ 2 ] == 'ego' ) vpname = vpvars[ 3 ];
+    vpvars[ 2 ] = vpvars[ 2 ] + '.' + vpvars[ 3 ];
+    vpvars.splice( 3 );
+    const vertexid = vpvars.join( "/" );
+    if ( vertexid in vertexgain ) {
+      vertexgain[ vertexid ].gain = msg[ 2 ];
+      vertexgain[ vertexid ].path = msg[ 1 ];
+    } else {
+      vertexgain[ vertexid ] = {
+        'gain': msg[ 2 ],
+        'path': msg[ 1 ]
+      };
+    }
+  }
+  // --- Recorder Interface (Jackrec) ---
+  if ( msg[ 0 ] == '/jackrec/start' ) socket.emit(
+    'jackrecstart', '' );
+  if ( msg[ 0 ] == '/jackrec/stop' ) socket.emit(
+    'jackrecstop', '' );
+  if ( msg[ 0 ] == '/jackrec/portlist' ) socket.emit(
+    'jackrecportlist', '' );
+  if ( msg[ 0 ] == '/jackrec/port' ) socket.emit(
+    'jackrecaddport', msg[ 1 ] );
+  if ( msg[ 0 ] == '/jackrec/filelist' ) socket.emit(
+    'jackrecfilelist', '' );
+  if ( msg[ 0 ] == '/jackrec/file' ) socket.emit(
+    'jackrecaddfile', msg[ 1 ] );
+  if ( msg[ 0 ] == '/jackrec/rectime' ) socket.emit(
+    'jackrectime', msg[ 1 ] );
+  if ( msg[ 0 ] == '/jackrec/error' ) socket.emit(
+    'jackrecerr', msg[ 1 ] );
+  if ( msg[ 0 ] == '/jackrec/enabledports/start' ) socket
+    .emit( 'jackrecenabledports', 'start' );
+  if ( msg[ 0 ] == '/jackrec/enabledport' ) socket.emit(
+    'jackrecenabledport', msg[ 1 ] );
+  // --- Variable List Handling (Dynamic OSC Variables) ---
+  if ( msg[ 0 ] == '/varlist/getval' ) {
+    // Update specific variable value on client
+    if ( socket.varlist[ msg[ 1 ] ] ) {
+      socket.emit( 'updatevar', msg[ 1 ].replace(
+        /[^a-zA-Z0-9]/g, '' ), msg[ 2 ], socket.varlist[ msg[
+        1 ] ].type );
+    }
+  }
+  if ( msg[ 0 ] == '/varlist/begin' )
+  socket.varlist = {}; // Clear list
+  if ( msg[ 0 ] == '/varlist' ) {
+    // Parse variable definitions (float or bool)
+    if ( ( msg[ 2 ] == 'f' ) && ( msg[ 3 ] > 0 ) ) {
+      var grps = msg[ 1 ].split( '/' );
+      if ( grps.length > 3 ) socket.varlist[ msg[ 1 ] ] = {
+        'path': msg[ 1 ],
+        'range': msg[ 4 ],
+        'comment': msg[ 5 ],
+        'label': msg[ 1 ],
+        'type': 'float'
+      };
+    } else {
+      if ( ( msg[ 2 ] == 'i' ) && ( msg[ 4 ] == 'bool' ) ) {
+        var grps = msg[ 1 ].split( '/' );
+        if ( grps.length > 3 ) socket.varlist[ msg[ 1 ] ] = {
+          'path': msg[ 1 ],
+          'range': msg[ 4 ],
+          'comment': msg[ 5 ],
+          'label': msg[ 1 ],
+          'type': 'bool'
+        };
+      }
+    }
+  }
+  if ( msg[ 0 ] == '/varlist/end' ) {
+    // Process the collected variable list to build a hierarchy
+    var parents = [];
+    var sparents = [];
+    for ( const key in socket.varlist ) {
+      var grps = socket.varlist[ key ].path.split( '/' );
+      socket.varlist[ key ].id = socket.varlist[ key ].path.replace(
+        /[^a-zA-Z0-9]/g, '' );
+      socket.varlist[ key ].label = grps.pop();
+      socket.varlist[ key ].parent = grps.join( '' );
+      while ( grps.length > 0 ) {
+        const level = grps.length;
+        var parent = grps.join( '' );
+        var grapa = null;
+        var grlab = grps.pop();
+        if ( grlab ) {
+          grapa = grps.join( '' );
+          grlab = grlab.replace( 'bus.', '' );
+        }
+        if ( grlab && ( grlab.length > 0 ) ) {
+          if ( sparents.indexOf( parent ) < 0 ) {
+            parents.unshift( {
+              'id': parent,
+              'parent': grapa,
+              'label': grlab,
+              'level': level
+            } );
+            sparents.push( parent );
+          }
+        }
+      }
+    }
+    // Sort parents by level and label
+    parents.sort( ( a, b ) => {
+      if ( a.level != b.level ) return a.level - b.level;
+      if ( b.label < a.label ) return 1;
+      if ( b.label > a.label ) return -1;
+      return 0;
+    } );
+    // Send the structured variable list to the client
+    socket.emit( 'oscvarlist', parents, socket.varlist );
+    // Request current values for all variables
+    for ( const key in socket.varlist ) {
+      const v = socket.varlist[ key ];
+      oscClient.send( v.path + '/get',
+        'osc.udp://localhost:9000/', '/varlist/getval' );
+    }
+  }
 }
-/**
- * Helper function for Array filtering to keep only unique values.
- * 
- * @param {*} value - The current element
- * @param {number} index - The index of the current element
- * @param {Array} self - The array itself
- * @returns {boolean} True if unique
- */
-function onlyUnique( value, index, self ) {
-  return self.indexOf( value ) === index;
-}
+
+// Web clients which receive the OSC messages (filled by the connection
+// handler below):
+var oscclients = [];
+// A single global OSC listener distributes the backend messages to all
+// connected web clients. (Previously one listener per client was
+// registered inside the 'config' handler; those listeners accumulated on
+// every (re)connect, duplicated each message and leaked memory.)
+oscServer.on( 'message', function( msg, rinfo ) {
+  oscclients.forEach( function( socket ) {
+    if ( !socket.oscready ) return;
+    try {
+      handleOscMessage( socket, msg );
+    } catch ( ex ) {
+      console.log( 'error handling OSC message: ' + ex.message );
+    }
+  } );
+} );
+
 // --- Socket.IO Connection Handler ---
 io.on( 'connection', function( socket ) {
   // Send the device ID to the newly connected client
   socket.emit( 'deviceid', deviceid );
+  // Per-connection state: variable list from the backend, and a flag
+  // telling whether the client has sent its 'config' event (OSC messages
+  // are only forwarded to configured clients):
+  socket.varlist = {};
+  socket.oscready = false;
+  oscclients.push( socket );
+  // Drop the client from the distribution list when it disconnects:
+  socket.on( 'disconnect', function() {
+    var idx = oscclients.indexOf( socket );
+    if ( idx >= 0 ) oscclients.splice( idx, 1 );
+  } );
   /**
    * Handles 'objmixposcomplete' event from client.
    * Triggers a redraw of the mixer interface.
@@ -169,229 +429,12 @@ io.on( 'connection', function( socket ) {
    * Initializes the OSC listeners and requests initial state from the backend.
    */
   socket.on( 'config', function( obj ) {
-    var varlist = {};
+    socket.varlist = {};
+    socket.oscready = true;
     // Notify backend that a client has connected
     oscClient.send( '/status', socket.id + ' connected' );
-    // --- OSC Message Listener ---
-    // This listener handles incoming messages from the audio backend and forwards them to the web client
-    oscServer.on( 'message', async function( msg, rinfo ) {
-      // --- Instrument Tuner Messages ---
-      if ( msg[ 0 ] == '/tuner' ) {
-        // Update tuner GUI (frequency, note, octave, delta, confidence)
-        socket.emit( 'tuner', msg[ 1 ], msg[ 2 ], msg[ 3 ], msg[
-          4 ], msg[ 5 ] );
-      }
-      if ( msg[ 0 ] == '/tuner/strobe' ) {
-        // Handle strobe tuner visualization data
-        if ( strobebuffer.length != msg.length - 1 )
-          strobebuffer = Array( msg.length - 1 );
-        for ( let k = 0; k < Math.min( strobebuffer.length, msg
-            .length - 1 ); k++ ) strobebuffer[ k ] = msg[ k + 1 ];
-        socket.emit( 'tuner_strobe', strobebuffer );
-      }
-      if ( msg[ 0 ] == '/micangle' ) {
-        // Update microphone angle display
-        socket.emit( 'micangle', msg[ 2 ] );
-      }
-      if ( msg[ 0 ] == '/tuner_getvar' ) {
-        // Update tuner variable GUI
-        socket.emit( 'tuner_getvar', msg[ 1 ], msg[ 2 ] );
-      }
-      // --- OSC Gain Control and Level Meter ---
-      if ( msg[ 0 ] == '/touchosc/scene' ) {
-        socket.emit( 'scene', 'scene' );
-      }
-      if ( msg[ 0 ].startsWith( '/touchosc/label' ) && ( !msg[ 0 ]
-          .endsWith( '/color' ) ) && ( msg[ 1 ].length > 1 ) ) {
-        // Create a new fader based on label data
-        socket.emit( 'newfader', msg[ 0 ].substr( 15 ), msg[
-        1 ] );
-      }
-      if ( msg[ 0 ].startsWith( '/touchosc/mute' ) && ( !msg[ 0 ]
-          .endsWith( '/color' ) ) ) {
-        // Update mute status
-        socket.emit( 'updatemute', msg[ 0 ], msg[ 1 ] );
-      }
-      if ( msg[ 0 ].startsWith( '/touchosc/fader' ) && ( !msg[ 0 ]
-          .endsWith( '/color' ) ) ) {
-        // Handle fader movement updates
-        Object.entries( vertexgain ).forEach( ( [ vertexid,
-          vgain
-        ] ) => {
-          oscClient.send( vgain.path + '/get',
-            'osc.udp://localhost:9000/', '/soundgain' );
-        } );
-        if ( msg[ 1 ] != -Infinity ) socket.emit( 'updatefader',
-          msg[ 0 ], msg[ 1 ] );
-        else socket.emit( 'updatefader', msg[ 0 ], -80 );
-        Object.entries( vertexgain ).forEach( ( [ vertexid,
-          vgain
-        ] ) => {
-          socket.emit( 'vertexgain', vertexid, vgain.gain );
-        } );
-      }
-      if ( msg[ 0 ].startsWith( '/touchosc/level' ) ) {
-        // Update level meter
-        socket.emit( 'updatefader', msg[ 0 ], msg[ 1 ] );
-      }
-      // --- Vertex Positioning (Panner) ---
-      if ( msg[ 0 ] == '/vertexpos' ) {
-        // Parse vertex position data
-        var vpvars = msg[ 1 ].split( '/' );
-        var vpname = vpvars[ 2 ] + '.' + vpvars[ 3 ];
-        if ( vpvars[ 2 ] == 'ego' ) vpname = vpvars[ 3 ];
-        vpvars[ 2 ] = vpvars[ 2 ] + '.' + vpvars[ 3 ];
-        vpvars.splice( 3 );
-        const vertexid = vpvars.join( "/" );
-        socket.emit( 'vertexpos', vertexid, vpname, msg[ 2 ], msg[
-          3 ], msg[ 4 ], msg[ 1 ] );
-        // Request gain update for this vertex
-        var gainpath = msg[ 1 ].substring( 0, msg[ 1 ].length -
-          10 ) + '/gain/get';
-        oscClient.send( gainpath, 'osc.udp://localhost:9000/',
-          '/soundgain' );
-      }
-      if ( msg[ 0 ] == '/tascarpos' ) {
-        // Parse TASCAR position/rotation data
-        var vpvars = msg[ 1 ].split( '/' );
-        var vpname = vpvars[ 2 ];
-        if ( vpvars.length > 3 ) vpname = vpvars[ 2 ] + '.' +
-          vpvars[ 3 ];
-        if ( vpvars[ 2 ] == 'ego' ) vpname = vpvars[ 3 ];
-        vpvars.splice( 4 );
-        const vertexid = vpvars.join( "/" );
-        if ( ( vpvars[ 2 ] != 'reverb' ) && ( vpvars[ 2 ] !=
-            'room' ) ) {
-          // Forward position/rotation data to client (excluding reverb/room)
-          socket.emit( 'vertexposrot', vertexid, vpname, msg[ 2 ],
-            msg[ 3 ], msg[ 4 ], msg[ 5 ] * Math.PI / 180, msg[
-              6 ] * Math.PI / 180, msg[ 7 ] * Math.PI / 180,
-            msg[ 1 ] );
-        }
-      }
-      if ( msg[ 0 ] == '/soundgain' ) {
-        // Store gain values in the global vertexgain object
-        var vpvars = msg[ 1 ].split( '/' );
-        var vpname = vpvars[ 2 ] + '.' + vpvars[ 3 ];
-        if ( vpvars[ 2 ] == 'ego' ) vpname = vpvars[ 3 ];
-        vpvars[ 2 ] = vpvars[ 2 ] + '.' + vpvars[ 3 ];
-        vpvars.splice( 3 );
-        const vertexid = vpvars.join( "/" );
-        if ( vertexid in vertexgain ) {
-          vertexgain[ vertexid ].gain = msg[ 2 ];
-          vertexgain[ vertexid ].path = msg[ 1 ];
-        } else {
-          vertexgain[ vertexid ] = {
-            'gain': msg[ 2 ],
-            'path': msg[ 1 ]
-          };
-        }
-      }
-      // --- Recorder Interface (Jackrec) ---
-      if ( msg[ 0 ] == '/jackrec/start' ) socket.emit(
-        'jackrecstart', '' );
-      if ( msg[ 0 ] == '/jackrec/stop' ) socket.emit(
-        'jackrecstop', '' );
-      if ( msg[ 0 ] == '/jackrec/portlist' ) socket.emit(
-        'jackrecportlist', '' );
-      if ( msg[ 0 ] == '/jackrec/port' ) socket.emit(
-        'jackrecaddport', msg[ 1 ] );
-      if ( msg[ 0 ] == '/jackrec/filelist' ) socket.emit(
-        'jackrecfilelist', '' );
-      if ( msg[ 0 ] == '/jackrec/file' ) socket.emit(
-        'jackrecaddfile', msg[ 1 ] );
-      if ( msg[ 0 ] == '/jackrec/rectime' ) socket.emit(
-        'jackrectime', msg[ 1 ] );
-      if ( msg[ 0 ] == '/jackrec/error' ) socket.emit(
-        'jackrecerr', msg[ 1 ] );
-      if ( msg[ 0 ] == '/jackrec/enabledports/start' ) socket
-        .emit( 'jackrecenabledports', 'start' );
-      if ( msg[ 0 ] == '/jackrec/enabledport' ) socket.emit(
-        'jackrecenabledport', msg[ 1 ] );
-      // --- Variable List Handling (Dynamic OSC Variables) ---
-      if ( msg[ 0 ] == '/varlist/getval' ) {
-        // Update specific variable value on client
-        if ( varlist[ msg[ 1 ] ] !== null ) {
-          socket.emit( 'updatevar', msg[ 1 ].replace(
-            /[^a-zA-Z0-9]/g, '' ), msg[ 2 ], varlist[ msg[
-            1 ] ].type );
-        }
-      }
-      if ( msg[ 0 ] == '/varlist/begin' )
-      varlist = {}; // Clear list
-      if ( msg[ 0 ] == '/varlist' ) {
-        // Parse variable definitions (float or bool)
-        if ( ( msg[ 2 ] == 'f' ) && ( msg[ 3 ] > 0 ) ) {
-          var grps = msg[ 1 ].split( '/' );
-          if ( grps.length > 3 ) varlist[ msg[ 1 ] ] = {
-            'path': msg[ 1 ],
-            'range': msg[ 4 ],
-            'comment': msg[ 5 ],
-            'label': msg[ 1 ],
-            'type': 'float'
-          };
-        } else {
-          if ( ( msg[ 2 ] == 'i' ) && ( msg[ 4 ] == 'bool' ) ) {
-            var grps = msg[ 1 ].split( '/' );
-            if ( grps.length > 3 ) varlist[ msg[ 1 ] ] = {
-              'path': msg[ 1 ],
-              'range': msg[ 4 ],
-              'comment': msg[ 5 ],
-              'label': msg[ 1 ],
-              'type': 'bool'
-            };
-          }
-        }
-      }
-      if ( msg[ 0 ] == '/varlist/end' ) {
-        // Process the collected variable list to build a hierarchy
-        var parents = [];
-        var sparents = [];
-        for ( const key in varlist ) {
-          var grps = varlist[ key ].path.split( '/' );
-          varlist[ key ].id = varlist[ key ].path.replace(
-            /[^a-zA-Z0-9]/g, '' );
-          varlist[ key ].label = grps.pop();
-          varlist[ key ].parent = grps.join( '' );
-          while ( grps.length > 0 ) {
-            const level = grps.length;
-            var parent = grps.join( '' );
-            var grapa = null;
-            var grlab = grps.pop();
-            if ( grlab ) {
-              grapa = grps.join( '' );
-              grlab = grlab.replace( 'bus.', '' );
-            }
-            if ( grlab && ( grlab.length > 0 ) ) {
-              if ( sparents.indexOf( parent ) < 0 ) {
-                parents.unshift( {
-                  'id': parent,
-                  'parent': grapa,
-                  'label': grlab,
-                  'level': level
-                } );
-                sparents.push( parent );
-              }
-            }
-          }
-        }
-        // Sort parents by level and label
-        parents.sort( ( a, b ) => {
-          if ( a.level != b.level ) return a.level - b.level;
-          if ( b.label < a.label ) return 1;
-          if ( b.label > a.label ) return -1;
-          return 0;
-        } );
-        // Send the structured variable list to the client
-        socket.emit( 'oscvarlist', parents, varlist );
-        // Request current values for all variables
-        for ( const key in varlist ) {
-          const v = varlist[ key ];
-          oscClient.send( v.path + '/get',
-            'osc.udp://localhost:9000/', '/varlist/getval' );
-        }
-      }
-    } );
+    // Incoming OSC messages are distributed to this client by the global
+    // listener registered at OSC setup (see handleOscMessage above).
     // --- Initial OSC Requests ---
     // Trigger backend to send current state
     oscClient.send( '/touchosc/connect', 16 );

@@ -305,18 +305,9 @@ function draw_receiver( ctx, pos, rz, ry, rx ) {
     z: 0
   } ];
   const transPoints = points.map( p => transform( p, pos, rz, ry, rx ) );
-  // Apply rotations and translate points
-  //points.forEach( p => {
-  //  p = euler( p, rz, ry, rx );
-  //  p.x += pos.x;
-  //  p.y += pos.y;
-  //  p.z += pos.z;
-  //} );
-
   const center = pos2scr( pos );
-  //// Convert points to screen coordinates
+  // Convert points to screen coordinates
   const screenPoints = transPoints.map( p => pos2scr( p ) );
-  //} );
   // Calculate size scale
   const sizeRef = pos2scr( [ 0, 0 ] );
   const sizeScale = Math.sqrt( Math.pow( sizeRef.x - pos2scr( [ scale * msize,
@@ -434,7 +425,6 @@ function objmix_draw() {
       ctx.fillStyle = `rgb(${color.r},${color.g},${color.b})`;
       ctx.fill();
       // Draw channel label
-      //ctx.fillStyle = `rgb(${color.r},${color.g},${color.b})`;
       ctx.fillText( vertex.name, pos.x + 24, pos.y - 5 );
     }
   } );
@@ -445,31 +435,24 @@ function objmix_draw() {
 }
 
 /**
- * Initializes and updates the mixer display
+ * Updates the object mixer display after a vertex position update.
+ * Sizing and drawing are done by objmix_draw(); the pointer event
+ * listeners are registered once at startup (see below). This function
+ * previously added a new set of listeners on every call - since it runs
+ * on every vertex position update, the listeners accumulated and each
+ * drag event was emitted once per position update ever received.
  */
 function update_objmix_sounds() {
-  const canvas = document.getElementById( "objmixer" );
-  if ( !canvas ) return;
-  // Set canvas dimensions
-  canvas.width = canvas.parentElement.clientWidth;
-  canvas.height = 0.55 * canvas.width;
-  // Add event listeners
-  canvas.addEventListener( 'pointerdown', on_canvas_click );
-  canvas.addEventListener( 'pointerup', on_canvas_up );
-  canvas.addEventListener( 'pointermove', on_canvas_move );
-  // Redraw mixer
   objmix_draw();
 }
 
-function update_objmix_sounds() {
-  const canvas = document.getElementById( "objmixer" );
-  if ( !canvas ) return;
-  canvas.width = canvas.parentElement.clientWidth;
-  canvas.height = 0.55 * canvas.width;
-  canvas.addEventListener( 'pointerdown', on_canvas_click );
-  canvas.addEventListener( 'pointerup', on_canvas_up );
-  canvas.addEventListener( 'pointermove', on_canvas_move );
-  objmix_draw();
+// Register the object mixer pointer handlers once at startup (the script
+// runs at the end of the body, so the canvas element exists here):
+const objmixcanvas = document.getElementById( "objmixer" );
+if ( objmixcanvas ) {
+  objmixcanvas.addEventListener( 'pointerdown', on_canvas_click );
+  objmixcanvas.addEventListener( 'pointerup', on_canvas_up );
+  objmixcanvas.addEventListener( 'pointermove', on_canvas_move );
 }
 
 function tuner_draw() {
@@ -497,15 +480,9 @@ function tuner_draw() {
       var next_color = `rgb(${r} ${g} ${b})`;
       gradient.addColorStop( x / strobebuffer.length, next_color );
     }
-    prev_color = next_color;
   }
   ctx.fillStyle = gradient;
   ctx.fillRect( 0, 0, canvas.width, canvas.height );
-  //ctx.save();
-  // Draw background elements
-  //ctx.strokeStyle = "rgba(200, 200, 200, 0.5)";
-  // Draw delta scale
-  //ctx.restore();
 }
 
 function tuner_set_isactive() {
@@ -572,8 +549,9 @@ socket.on( "jackrecerr", function( e ) {
 } );
 socket.on( "jackrectime", function( t ) {
   let el = document.getElementById( "rectime" );
-  el.setAttribute( "value", sec2minsec( t ) );
-  //el.set_attribute("value",t);
+  // set .value as a property: setAttribute( "value" ) only changes the
+  // default value, which stops working once the field was edited
+  el.value = sec2minsec( t );
 } );
 socket.on( "jackrecportlist", function( t ) {
   let el = document.getElementById( "portlist" );
@@ -747,31 +725,12 @@ function handleChange( e ) {
         path: e.target.id,
         value: new_gain
       } );
-      //let fadt = document.getElementById( e.target.id );
-      //  if ( fadt != null ) {
-      //  //fadt.value = new_gain.toFixed( 1 );
-      //}
     }
   }
 }
 
 function jackrec_start() {
   jackrec_update_enabled_ports();
-  //socket.emit( "msg", {
-  //  path: '/jackrec/clear',
-  //  value: null
-  //} );
-  //let el = document.getElementById( "portlist" );
-  //if ( !el ) return;
-  //let ports = el.getElementsByClassName( 'jackport' );
-  //for ( var k = 0; k < ports.length; k++ ) {
-  //  if ( ports[ k ].checked ) {
-  //    socket.emit( "msg", {
-  //      path: '/jackrec/addport',
-  //      value: ports[ k ].getAttribute( 'value' )
-  //    } );
-  //  }
-  //}
   recerror( '' );
   socket.emit( "msg", {
     path: '/jackrec/start',
@@ -1016,8 +975,6 @@ socket.on( "vertexposrot", function( vertexid, name, x, y, z, rz, ry, rx,
       if ( need_update ) objmix_draw();
     }
   }
-  //inchannelpos[vertexid] = {'name':name,'x':x, 'y':y, 'z': z, 'path' : path};
-  //update_objmix_sounds();
 } );
 socket.on( "newfader", function( faderno, val ) {
   // this function adds a new mixer strip to the mixer panel.
@@ -1030,7 +987,6 @@ socket.on( "newfader", function( faderno, val ) {
   fader = "/touchosc/fader" + faderno;
   levelid = "/touchosc/level" + faderno;
   muteid = "/touchosc/mute" + faderno;
-  recordtoggleid = "/recordtoggle" + faderno;
   let el_mixer = document.getElementById( "mixer" );
   if ( el_mixer ) {
     orig_val = val;
@@ -1096,18 +1052,6 @@ socket.on( "newfader", function( faderno, val ) {
       .createElement( "span" ) );
     mb.setAttribute( "class", "mutebutton" );
     mb.appendChild( document.createTextNode( 'M' ) );
-    // // record enable:
-    // let el_recordtogglediv = el_col1.appendChild( document.createElement(
-    //     "label" ) );
-    // el_recordtogglediv.setAttribute( "class", "togglebutton" );
-    // let el_recordtoggle = el_recordtogglediv.appendChild( document
-    //                                                       .createElement( "input" ) );
-    // el_recordtoggle.setAttribute( "type", "checkbox" );
-    // el_recordtoggle.setAttribute( "id", recordtoggleid );
-    // let rb = el_recordtogglediv.appendChild( document
-    //                                          .createElement( "span" ) );
-    // rb.setAttribute( "class", "recordtoggle" );
-    // rb.appendChild(document.createTextNode('R'));
     // fader:
     let el_fader = el_row2.appendChild( document.createElement( "input" ) );
     el_fader.setAttribute( "class", "fader" );
@@ -1117,7 +1061,6 @@ socket.on( "newfader", function( faderno, val ) {
     el_fader.setAttribute( "value", val );
     el_fader.setAttribute( "step", 1 / 127 );
     el_fader.setAttribute( "id", fader );
-    //el_fader.setAttribute("list","gainfadervals");
     el_fader.onchange = upload_session_gains;
     let el_gaintext = el_row2.appendChild( document.createElement(
       "input" ) );
@@ -1165,17 +1108,16 @@ socket.on( "updatemute", function( fader, val ) {
 socket.on( 'updatevar', function( id, val, vartype ) {
   if ( ( val != null ) && ( vartype == 'float' ) ) {
     let el = document.getElementById( id );
-    if ( el ) el.setAttribute( 'value', val );
+    // set .value as a property: setAttribute( 'value' ) only changes the
+    // default value, which no longer has any effect once the user has
+    // moved the control (dirty flag)
+    if ( el ) el.value = val;
     let el2 = document.getElementById( id + '.disp' );
-    if ( el2 ) el2.setAttribute( 'value', parseFloat( val.toPrecision(
-      4 ) ) );
+    if ( el2 ) el2.value = parseFloat( val.toPrecision( 4 ) );
   }
   if ( ( val != null ) && ( vartype == 'bool' ) ) {
     let el = document.getElementById( id );
     if ( el ) el.checked = ( val != 0 );
-    //let el2 = document.getElementById( id + '.disp' );
-    //if ( el2 ) el2.setAttribute( 'value', parseFloat( val.toPrecision(
-    //    4 ) ) );
   }
 } );
 socket.on( 'oscvarlist', function( parents, varlist ) {
@@ -1202,10 +1144,8 @@ socket.on( 'oscvarlist', function( parents, varlist ) {
       var dplug = p.appendChild( document.createElement( 'div' ) );
       dplug.setAttribute( 'class', 'parstrip' );
       var dpluglab = dplug.appendChild( document.createElement( 'label' ) );
-      //dpluglab.setAttribute('type','label');
       dpluglab.setAttribute( 'class', 'parstriplabel' );
       dpluglab.appendChild( document.createTextNode( v.label ) );
-      //dpluglab.setAttribute('value',v.label);
       dpluglab.setAttribute( 'title', v.comment );
       var inp = dplug.appendChild( document.createElement( 'input' ) );
       var inp2 = dplug.appendChild( document.createElement( 'input' ) );
