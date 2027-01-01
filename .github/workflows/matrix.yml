@@ -233,3 +233,37 @@ jobs:
         with:
           name: ov-client-${{ matrix.name }}
           path: packaging/win/*.zip
+
+  # ---------------------------
+  # Release: upload artifacts to the GitHub release
+  # ---------------------------
+  # On release events, collect the installer artifacts uploaded by the build
+  # job (deb packages from Ubuntu, zip package from Windows) and attach them
+  # to the created release.
+  release-upload:
+    needs: build
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download installer artifacts
+        uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+
+      - name: Publish files to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -eux
+          gh release upload "$RELEASE_TAG" \
+            *.deb \
+            *.zip \
+            --clobber
